@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app";
 import type { Env } from "../src/config";
 import { validatePolicyText, wkdHash } from "../src/kernel/wkd";
+import { toHex } from "../src/kernel/sha1";
+import { sha256 } from "../src/kernel/sha256";
 import {
   armorBytes,
   buildSyntheticKey,
@@ -78,6 +80,7 @@ describe("end-to-end WKD lookup", () => {
   it("publishes, looks up (advanced and direct), rotates, revokes, and 404s", async () => {
     const aliceArmor = readAliceArmor();
     const expectedBytes = Buffer.from(decodeArmorForTest(aliceArmor));
+    const expectedEtag = `"key-${toHex(sha256(new Uint8Array(expectedBytes)))}"`;
     const { app } = await setupVerifiedKey("rnp", "alice", aliceArmor);
     const advancedPath = `https://openpgpkey.rnp/.well-known/openpgpkey/rnp/hu/${ALICE_HASH}?l=alice`;
     const directPath = `https://rnp/.well-known/openpgpkey/hu/${ALICE_HASH}?l=alice`;
@@ -87,7 +90,9 @@ describe("end-to-end WKD lookup", () => {
     expect(advanced.headers.get("content-type")).toBe("application/octet-stream");
     expect(advanced.headers.get("cache-control")).toContain("public");
     expect(advanced.headers.get("cache-control")).toContain("max-age=300");
-    expect(advanced.headers.get("etag")).toBe(`"${FINGERPRINT}"`);
+    expect(advanced.headers.get("strict-transport-security")).toContain("max-age=31536000");
+    expect(advanced.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(advanced.headers.get("etag")).toBe(expectedEtag);
     expect(advanced.headers.get("content-length")).toBe(String(expectedBytes.length));
     const advancedBytes = Buffer.from(await advanced.arrayBuffer());
     expect(advancedBytes.equals(expectedBytes)).toBe(true);
@@ -112,21 +117,21 @@ describe("end-to-end WKD lookup", () => {
     const head = await app.fetch(new Request(advancedPath, { method: "HEAD" }));
     expect(head.status).toBe(200);
     expect(head.headers.get("content-type")).toBe("application/octet-stream");
-    expect(head.headers.get("etag")).toBe(`"${FINGERPRINT}"`);
+    expect(head.headers.get("etag")).toBe(expectedEtag);
     expect(head.headers.get("content-length")).toBe(String(expectedBytes.length));
     expect(await head.text()).toBe("");
 
     const notModified = await app.fetch(
       new Request(advancedPath, {
-        headers: { "if-none-match": `"${FINGERPRINT}"` },
+        headers: { "if-none-match": expectedEtag },
       }),
     );
     expect(notModified.status).toBe(304);
-    expect(notModified.headers.get("etag")).toBe(`"${FINGERPRINT}"`);
+    expect(notModified.headers.get("etag")).toBe(expectedEtag);
     expect(await notModified.text()).toBe("");
 
     const weakEtag = await app.fetch(
-      new Request(advancedPath, { headers: { "if-none-match": `W/"${FINGERPRINT}"` } }),
+      new Request(advancedPath, { headers: { "if-none-match": `W/${expectedEtag}` } }),
     );
     expect(weakEtag.status).toBe(304);
 
@@ -148,6 +153,7 @@ describe("end-to-end WKD lookup", () => {
     expect(unknownHash.status).toBe(404);
     expect(await unknownHash.text()).toBe(mismatchBody);
     expect(mismatch.headers.get("cache-control")).toBe("no-store");
+    expect(mismatch.headers.get("referrer-policy")).toBe("no-referrer");
 
     const directMismatch = await app.fetch(
       new Request(`https://rnp/.well-known/openpgpkey/hu/${ALICE_HASH}?l=bob`),
@@ -216,7 +222,7 @@ describe("end-to-end WKD lookup", () => {
     expect(rotate.status).toBe(200);
     const rotatedResponse = await app.fetch(new Request(advancedPath));
     expect(rotatedResponse.status).toBe(200);
-    expect(rotatedResponse.headers.get("etag")).not.toBe(`"${FINGERPRINT}"`);
+    expect(rotatedResponse.headers.get("etag")).not.toBe(expectedEtag);
     const rotatedBytes = Buffer.from(await rotatedResponse.arrayBuffer());
     expect(rotatedBytes.equals(Buffer.from(rotated.binary))).toBe(true);
 
@@ -281,6 +287,8 @@ describe("end-to-end WKD lookup", () => {
     expect(portal.status).toBe(200);
     expect(portal.headers.get("content-type")).toContain("text/html");
     expect(portal.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(portal.headers.get("strict-transport-security")).toContain("max-age=31536000");
+    expect(portal.headers.get("referrer-policy")).toBe("no-referrer");
     const html = await portal.text();
     expect(html).toContain("RNP WKD &lt;safe&gt;");
     expect(html).not.toContain("RNP WKD <safe>");
@@ -300,6 +308,8 @@ describe("end-to-end WKD lookup", () => {
     expect(await head.text()).toBe("");
 
     const health = await call(app, "/api/health");
+    expect(health.headers.get("strict-transport-security")).toContain("max-age=31536000");
+    expect(health.headers.get("referrer-policy")).toBe("no-referrer");
     expect(await health.json()).toEqual({ status: "ok", service: "RNP WKD <safe>" });
 
     const missing = await call(app, "/nothing-here");
@@ -346,6 +356,34 @@ describe("revocation publication", () => {
     );
     expect(lookup.status).toBe(200);
     const served = Buffer.from(await lookup.arrayBuffer());
+    expect(served.equals(Buffer.from(revokedBinary))).toBe(true);
+  });
+
+  it("changes the ETag when key bytes change for the same fingerprint", async () => {
+    const baseArmor = readAliceArmor();
+    const { app } = await setupVerifiedKey("rnp", "alice", baseArmor);
+    const path = `https://openpgpkey.rnp/.well-known/openpgpkey/rnp/hu/${ALICE_HASH}?l=alice`;
+    const initial = await app.fetch(new Request(path));
+    expect(initial.status).toBe(200);
+    const initialEtag = initial.headers.get("etag");
+    expect(initialEtag).toBeTruthy();
+
+    const revokedBinary = concatBytes(
+      decodeArmorForTest(baseArmor),
+      makePacket(2, new Uint8Array([4, 0x20, 0, 0, 0, 0])),
+    );
+    const update = await adminCall(app, "PUT", "/api/domains/rnp/keys", {
+      localparts: ["alice"],
+      key: armorBytes(revokedBinary),
+    });
+    expect(update.status).toBe(200);
+
+    const stale = await app.fetch(
+      new Request(path, { headers: { "if-none-match": initialEtag ?? "" } }),
+    );
+    expect(stale.status).toBe(200);
+    expect(stale.headers.get("etag")).not.toBe(initialEtag);
+    const served = Buffer.from(await stale.arrayBuffer());
     expect(served.equals(Buffer.from(revokedBinary))).toBe(true);
   });
 });

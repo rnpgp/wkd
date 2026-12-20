@@ -20,6 +20,8 @@ describe("instance scaffold", () => {
     expect(validateInstanceName("bad_name")).not.toBeNull();
     expect(validateInstanceName("-bad")).not.toBeNull();
     expect(validateInstanceName("trailing-")).not.toBeNull();
+    expect(validateInstanceName("a".repeat(59))).toBeNull();
+    expect(validateInstanceName("a".repeat(60))).not.toBeNull();
   });
 
   it("emits a wrangler config, checklist, and dev vars example", async () => {

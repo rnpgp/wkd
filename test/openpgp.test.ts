@@ -17,6 +17,7 @@ import {
   makePacket,
   readAliceArmor,
   readV6Armor,
+  rsaKeyBody,
 } from "./helpers";
 import { sha256 } from "../src/kernel/sha256";
 
@@ -104,6 +105,10 @@ describe("OpenPGP public key parsing", () => {
   it("rejects malformed base64 in the armor body", () => {
     const damaged = aliceArmor.replace(/^[A-Za-z0-9+/]+$/m, "!!!!");
     expectOpenPgpError(() => parsePublicKey(damaged), "INVALID_BASE64");
+    expect(() => decodeAsciiArmor(armorBytes(new Uint8Array([0x01])))).not.toThrow();
+    // Non-zero unused padding bits must be rejected.
+    const badPadding = armorBytes(new Uint8Array([0x01])).replace(/^[A-Za-z0-9+/]+(?==)/m, "AR");
+    expectOpenPgpError(() => decodeAsciiArmor(badPadding), "INVALID_BASE64");
   });
 
   it("rejects trailing garbage after the armor footer", () => {
@@ -136,13 +141,13 @@ describe("OpenPGP public key parsing", () => {
   });
 
   it("supports two-octet new-format packet lengths and subkey packets", () => {
-    const sync = buildSyntheticKey("alice@example.org");
-    const primary = makePacket(6, parsePublicKey(sync.armor).binary.subarray(2, 2 + 19));
+    const primary = makePacket(6, rsaKeyBody(1700000000));
     const largeUid = new Uint8Array(300);
-    largeUid.set(new TextEncoder().encode("Alice <alice@example.org> "));
-    for (let i = 35; i < largeUid.length; i += 1) largeUid[i] = 0x20;
+    const prefix = new TextEncoder().encode("Alice <alice@example.org> ");
+    largeUid.set(prefix);
+    for (let i = prefix.length; i < largeUid.length; i += 1) largeUid[i] = 0x20;
     const uid = makePacket(13, largeUid);
-    const subkeyBody = new Uint8Array([4, 0, 0, 0, 1, 1, 0, 0, 0, 1]);
+    const subkeyBody = rsaKeyBody(1700003600);
     const subkey = makePacket(14, subkeyBody);
     const parsed = parsePublicKey(concatBytes(primary, uid, subkey));
     expect(parsed.uids[0]).toContain("alice@example.org");
@@ -189,7 +194,7 @@ describe("OpenPGP public key parsing", () => {
 
   it("rejects invalid UTF-8 User IDs and enforces the size limit", () => {
     const sync = buildSyntheticKey("alice@example.org");
-    const primary = makePacket(6, new Uint8Array([4, 0, 0, 0, 1, 1, 0, 0, 0, 1]));
+    const primary = makePacket(6, rsaKeyBody(1700000000));
     expect(sync.binary.length).toBeGreaterThan(0);
     const badUtf8 = concatBytes(primary, makePacket(13, new Uint8Array([0xff, 0xfe])));
     expectOpenPgpError(() => parsePublicKey(armorBytes(badUtf8)), "INVALID_UTF8");
@@ -200,6 +205,85 @@ describe("OpenPGP public key parsing", () => {
       () => parsePublicKey(armorBytes(new Uint8Array(MAX_KEY_BYTES + 1))),
       "TOO_LARGE",
     );
+  });
+
+  it("rejects invalid User ID sizes, counts, and control characters", () => {
+    const primary = makePacket(6, rsaKeyBody(1700000000));
+    expectOpenPgpError(
+      () => parsePublicKey(armorBytes(concatBytes(primary, makePacket(13, new Uint8Array(0))))),
+      "INVALID_UID",
+    );
+    expectOpenPgpError(
+      () =>
+        parsePublicKey(
+          armorBytes(concatBytes(primary, makePacket(13, new Uint8Array(1025).fill(0x41)))),
+        ),
+      "INVALID_UID",
+    );
+    expectOpenPgpError(
+      () =>
+        parsePublicKey(
+          armorBytes(
+            concatBytes(primary, makePacket(13, new TextEncoder().encode("Bad\u0007Uid <a@b>"))),
+          ),
+        ),
+      "INVALID_UID",
+    );
+    const many: Uint8Array[] = [primary];
+    for (let i = 0; i < 21; i += 1) {
+      many.push(makePacket(13, new TextEncoder().encode(`User ${i} <user${i}@example.org>`)));
+    }
+    expectOpenPgpError(() => parsePublicKey(armorBytes(concatBytes(...many))), "INVALID_UID");
+  });
+
+  it("validates algorithm-specific public key material", () => {
+    const valid = buildSyntheticKey("alice@example.org");
+    expect(() => parsePublicKey(valid.armor)).not.toThrow();
+
+    // RSA with only one MPI / trailing material.
+    expectOpenPgpError(
+      () => parsePublicKey(armorBytes(makePacket(6, new Uint8Array([4, 0, 0, 0, 1, 1, 0, 0, 0, 1])))),
+      "MALFORMED_PACKET",
+    );
+    expectOpenPgpError(
+      () =>
+        parsePublicKey(
+          armorBytes(makePacket(6, concatBytes(rsaKeyBody(1700000000), new Uint8Array([0, 1])))),
+        ),
+      "MALFORMED_PACKET",
+    );
+    // Ed25519 material must be exactly 32 bytes.
+    expectOpenPgpError(
+      () =>
+        parsePublicKey(
+          armorBytes(
+            concatBytes(
+              makePacket(6, new Uint8Array([4, 0, 0, 0, 1, 27, 0, 0, 0])),
+              makePacket(13, new TextEncoder().encode("Alice <alice@example.org>")),
+            ),
+          ),
+        ),
+      "MALFORMED_PACKET",
+    );
+    // EdDSA legacy with a truncated point MPI.
+    expectOpenPgpError(
+      () =>
+        parsePublicKey(
+          armorBytes(makePacket(6, new Uint8Array([4, 0, 0, 0, 1, 22, 1, 0x2b, 0x00, 0x10, 0x01]))),
+        ),
+      "MALFORMED_PACKET",
+    );
+  });
+
+  it("rejects partial packets with too many chunks", () => {
+    const chunks: Uint8Array[] = [makePacket(6, rsaKeyBody(1700000000)), new Uint8Array([0xcd])];
+    for (let i = 0; i < 4097; i += 1) chunks.push(new Uint8Array([0xe0, 0x61]));
+    expectOpenPgpError(() => parsePublicKey(concatBytes(...chunks)), "MALFORMED_PACKET");
+  });
+
+  it("accepts a UTF-8 BOM before the armor", () => {
+    const parsed = parsePublicKey("\ufeff" + readAliceArmor());
+    expect(parsed.fingerprint).toBe("73EDCC9119AFC8E2DBBDCDE50451409669FFDE3C");
   });
 
   it("decodes armor only for PGP public key blocks", () => {
@@ -222,6 +306,25 @@ describe("User ID email extraction and matching", () => {
     ]);
     expect(extractEmails("Alice <ALICE@Example.ORG>")).toEqual(["ALICE@Example.ORG"]);
     expect(extractEmails("No address here")).toEqual([]);
+  });
+
+  it("rejects malformed addresses and trailing punctuation", () => {
+    expect(extractEmails("Alice <alice@example.org>.")).toEqual(["alice@example.org"]);
+    expect(extractEmails("alice@-bad.example")).toEqual([]);
+    expect(extractEmails("alice@bad-.example")).toEqual([]);
+    expect(extractEmails(".alice@example.org")).toEqual([]);
+    expect(extractEmails("alice..bob@example.org")).toEqual([]);
+    expect(extractEmails("@example.org")).toEqual([]);
+    expect(extractEmails("alice@")).toEqual([]);
+    expect(extractEmails(`${"a".repeat(65)}@example.org`)).toEqual([]);
+    expect(extractEmails(`alice@${"b".repeat(64)}.org`)).toEqual([]);
+  });
+
+  it("processes adversarial User IDs in linear time", () => {
+    const hostile = `a@${"a.".repeat(100_000)}!`;
+    const start = Date.now();
+    expect(extractEmails(hostile)).toEqual([]);
+    expect(Date.now() - start).toBeLessThan(1000);
   });
 
   it("matches addresses case-insensitively", () => {

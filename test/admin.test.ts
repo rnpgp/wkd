@@ -3,7 +3,14 @@ import { createApp } from "../src/app";
 import type { WkdApp } from "../src/app";
 import type { Env } from "../src/config";
 import { DEV_TOKEN } from "../src/config";
-import { readAliceArmor, buildSyntheticKey, createTestEnv } from "./helpers";
+import {
+  armorBytes,
+  buildSyntheticKey,
+  concatBytes,
+  createTestEnv,
+  makePacket,
+  readAliceArmor,
+} from "./helpers";
 
 const ALICE_FINGERPRINT = "73EDCC9119AFC8E2DBBDCDE50451409669FFDE3C";
 const ALICE_HASH = "kei1q4tipxxu1yj79k9kfukdhfy631xe";
@@ -387,6 +394,38 @@ describe("publishing keys", () => {
     expect(listBody.keys).toHaveLength(1);
     expect(JSON.stringify(listBody)).not.toContain("key_material");
     expect(JSON.stringify(listBody)).not.toContain("mDMEXgS");
+  });
+
+  it("rejects conflicting key material for a fingerprint used by another domain", async () => {
+    const fixture = makeDnsApp(createTestEnv());
+    for (const domain of ["rnp", "example.org"]) {
+      const create = await jsonCall(fixture.app, "POST", "/api/domains", { domain });
+      const challenge = (await create.json()) as Record<string, string>;
+      fixture.records.set(`_openpgpkey.${domain}`, [challenge.txt_value!]);
+      const verify = await jsonCall(fixture.app, "POST", `/api/domains/${domain}/verify`);
+      expect(verify.status).toBe(200);
+    }
+    const base = buildSyntheticKey("alice@rnp", { creationTime: 1700000000 });
+    const multiUidBinary = concatBytes(
+      base.binary,
+      makePacket(13, new TextEncoder().encode("Alice Example <alice@example.org>")),
+    );
+    const multiUidArmor = armorBytes(multiUidBinary);
+    for (const domain of ["rnp", "example.org"]) {
+      const publish = await jsonCall(fixture.app, "PUT", `/api/domains/${domain}/keys`, {
+        localparts: ["alice"],
+        key: multiUidArmor,
+      });
+      expect(publish.status).toBe(200);
+    }
+
+    const revokedBinary = concatBytes(multiUidBinary, makePacket(2, new Uint8Array([4, 0x20, 0, 0, 0, 0])));
+    const conflict = await jsonCall(fixture.app, "PUT", "/api/domains/rnp/keys", {
+      localparts: ["alice"],
+      key: armorBytes(revokedBinary),
+    });
+    expect(conflict.status).toBe(409);
+    expect(((await conflict.json()) as { error: string }).error).toBe("key_conflict");
   });
 
   it("rotates the active key for a localpart and keeps history", async () => {

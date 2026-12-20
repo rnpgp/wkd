@@ -230,6 +230,26 @@ export interface SyntheticKey {
   uid: string;
 }
 
+export function rsaKeyBody(creationTime = 1700000000): Uint8Array {
+  return new Uint8Array([
+    4,
+    (creationTime >>> 24) & 0xff,
+    (creationTime >>> 16) & 0xff,
+    (creationTime >>> 8) & 0xff,
+    creationTime & 0xff,
+    1,
+    0x00,
+    0x10,
+    0x80,
+    0x01,
+    0x00,
+    0x11,
+    0x01,
+    0x00,
+    0x01,
+  ]);
+}
+
 export function buildSyntheticKey(
   email: string,
   options: SyntheticKeyOptions = {},
@@ -237,27 +257,7 @@ export function buildSyntheticKey(
   const creationTime = options.creationTime ?? 1700000000;
   const mode = options.mode ?? "new";
   const uid = options.uid ?? `Test User <${email}>`;
-  const keyBody = new Uint8Array([
-    4,
-    (creationTime >>> 24) & 0xff,
-    (creationTime >>> 16) & 0xff,
-    (creationTime >>> 8) & 0xff,
-    creationTime & 0xff,
-    1,
-    0,
-    0,
-    0,
-    1,
-    0,
-    1,
-    0,
-    0,
-    0,
-    1,
-    0,
-    1,
-    0,
-  ]);
+  const keyBody = rsaKeyBody(creationTime);
   const keyPacket = makePacket(6, keyBody, mode);
   const uidPacket = makePacket(13, new TextEncoder().encode(uid), mode);
   const binary = concatBytes(keyPacket, uidPacket);

@@ -68,6 +68,12 @@ describe("domain and local-part validation", () => {
     expect(normalizeDomain("bad_domain.example")).toBeNull();
     expect(normalizeDomain("exämple.org")).toBeNull();
     expect(normalizeDomain("a".repeat(64) + ".org")).toBeNull();
+    // Must leave room for the `_openpgpkey.` TXT label and `openpgpkey.` host.
+    expect(normalizeDomain(`${"a".repeat(58)}.${"b".repeat(58)}.${"c".repeat(58)}.${"d".repeat(64)}.example`)).toBeNull();
+    const maxDomain = `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(58)}`;
+    expect(maxDomain.length).toBe(241);
+    expect(normalizeDomain(maxDomain)).toBe(maxDomain);
+    expect(normalizeDomain(maxDomain + "e")).toBeNull();
   });
 
   it("normalizes and validates local-parts", () => {
@@ -215,6 +221,15 @@ describe("policy validation", () => {
     expect(validatePolicyText("unknown-keyword\n").ok).toBe(false);
     expect(validatePolicyText("1bad\n").ok).toBe(false);
     expect(validatePolicyText("submission-address: not-an-address\n").ok).toBe(false);
+    expect(validatePolicyText("example.org_\n").ok).toBe(false);
+    expect(validatePolicyText("example_org_feature: x\n").ok).toBe(false);
+    expect(validatePolicyText("example..org_feature: x\n").ok).toBe(false);
+    expect(validatePolicyText("-example.org_feature: x\n").ok).toBe(false);
+    expect(validatePolicyText("example.org_feature..x: y\n").ok).toBe(false);
+    expect(validatePolicyText("example.org_feature-: y\n").ok).toBe(false);
+    expect(validatePolicyText(`submission-address: ${"a".repeat(255)}@example.org\n`).ok).toBe(false);
+    expect(validatePolicyText(`# comment\n${"a".repeat(16385)}\n`).ok).toBe(false);
+    expect(validatePolicyText("  # indented comment\nprotocol-version: 22\n").ok).toBe(true);
   });
 
   it("uses the default comment policy when POLICY_TEXT is unset", () => {
