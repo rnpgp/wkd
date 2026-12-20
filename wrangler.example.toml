@@ -1,0 +1,29 @@
+# Example Wrangler configuration. Copy to wrangler.toml and set a real D1
+# database_id before deploying to your own Cloudflare account.
+#
+# The placeholder database_id below is accepted by `wrangler deploy --dry-run`
+# and is not a real Cloudflare account resource.
+
+name = "rnp-wkd"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "rnp-wkd"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+SERVICE_NAME = "RNP Web Key Directory"
+# DNS_RESOLVER_URL = "https://cloudflare-dns.com/dns-query"
+# POLICY_TEXT = "# Web Key Directory policy"
+
+# Optional mailbox notices. Set EMAIL_FROM under [vars] and configure a
+# Cloudflare send_email binding when publication/revocation notices are wanted.
+# EMAIL_FROM = "wkd@example.org"
+# [[send_email]]
+# name = "EMAIL"
