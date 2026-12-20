@@ -252,6 +252,10 @@ Lookups for revoked entries return 404. Inspect state with
 `GET /api/domains` and `GET /api/domains/example.org/keys`; these endpoints
 return metadata only and never return key material or verification tokens.
 
+### Revocation publication
+
+Upload the updated transferable public key block containing the key revocation signature with the regular publish request (`PUT /api/domains/<domain>/keys`). The stored binary block includes the revocation signature and is returned unchanged by WKD lookups. To stop publishing an address entirely, revoke its entry with `DELETE /api/domains/<domain>/keys`.
+
 ## Verification checklist
 
 - `GET /api/health` returns `status: "ok"`.

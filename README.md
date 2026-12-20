@@ -216,6 +216,10 @@ existing active local-part rotates the active mapping and leaves the previous
 entry inactive; publishing the same key is idempotent. Revoking an entry makes
 subsequent WKD lookups return 404.
 
+### Revocation publication
+
+Publish a revoked or updated key by sending the updated ASCII-armored public-key block (including the revocation signature) to the existing publish endpoint. The key block is stored and served unchanged, so WKD clients receive the revocation signature with the key. Removing an address from the directory with `DELETE /api/domains/<domain>/keys` makes lookups return 404.
+
 ## DNS setup
 
 Domain ownership is verified by a TXT record at `_openpgpkey.<domain>`:
