@@ -3,9 +3,12 @@ import { createApp } from "../src/app";
 import type { Env } from "../src/config";
 import { validatePolicyText, wkdHash } from "../src/kernel/wkd";
 import {
+  armorBytes,
   buildSyntheticKey,
+  concatBytes,
   createTestEnv,
   decodeArmorForTest,
+  makePacket,
   readAliceArmor,
 } from "./helpers";
 
@@ -327,5 +330,22 @@ describe("end-to-end WKD lookup", () => {
       Object.assign(console, original);
     }
     expect(logs).toEqual([]);
+  });
+});
+
+describe("revocation publication", () => {
+  it("publishes and serves an updated key block containing a revocation signature", async () => {
+    const base = decodeArmorForTest(readAliceArmor());
+    const revocationSignature = makePacket(2, new Uint8Array([4, 0x20, 0, 0, 0, 0]));
+    const revokedBinary = concatBytes(base, revocationSignature);
+    const revokedArmor = armorBytes(revokedBinary);
+    const { app } = await setupVerifiedKey("rnp", "alice", revokedArmor);
+
+    const lookup = await app.fetch(
+      new Request(`https://openpgpkey.rnp/.well-known/openpgpkey/rnp/hu/${ALICE_HASH}?l=alice`),
+    );
+    expect(lookup.status).toBe(200);
+    const served = Buffer.from(await lookup.arrayBuffer());
+    expect(served.equals(Buffer.from(revokedBinary))).toBe(true);
   });
 });
