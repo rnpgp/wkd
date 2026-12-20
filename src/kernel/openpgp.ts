@@ -3,6 +3,10 @@ import { sha256 } from "./sha256";
 import { asciiLower } from "./wkd";
 
 export const MAX_KEY_BYTES = 1024 * 1024;
+export const MAX_UIDS = 20;
+export const MAX_UID_BYTES = 1024;
+const MAX_PACKETS = 10_000;
+const MAX_PARTIAL_CHUNKS = 4096;
 
 export type OpenPgpErrorCode =
   | "INVALID_ARMOR"
@@ -11,6 +15,7 @@ export type OpenPgpErrorCode =
   | "TOO_LARGE"
   | "SECRET_KEY"
   | "MALFORMED_PACKET"
+  | "INVALID_UID"
   | "NO_PUBLIC_KEY"
   | "UNSUPPORTED_KEY_VERSION"
   | "MULTIPLE_PUBLIC_KEYS"
@@ -105,6 +110,9 @@ export function decodeBase64(input: string): Uint8Array {
       if (!isLast || c3 !== 61 || padding !== 2) {
         throw new OpenPgpError("INVALID_BASE64", "Invalid base64 padding.");
       }
+      if ((v1 & 0x0f) !== 0) {
+        throw new OpenPgpError("INVALID_BASE64", "Non-zero base64 padding bits.");
+      }
       output[outPos++] = (v0 << 2) | (v1 >> 4);
       continue;
     }
@@ -115,6 +123,9 @@ export function decodeBase64(input: string): Uint8Array {
     if (c3 === 61) {
       if (!isLast || padding !== 1) {
         throw new OpenPgpError("INVALID_BASE64", "Invalid base64 padding.");
+      }
+      if ((v2 & 0x03) !== 0) {
+        throw new OpenPgpError("INVALID_BASE64", "Non-zero base64 padding bits.");
       }
       output[outPos++] = (v0 << 2) | (v1 >> 4);
       output[outPos++] = ((v1 & 0x0f) << 4) | (v2 >> 2);
@@ -143,7 +154,8 @@ export function decodeAsciiArmor(armored: string, maxBytes = MAX_KEY_BYTES): Uin
     throw new OpenPgpError("TOO_LARGE", "Key exceeds the maximum allowed size.");
   }
 
-  const lines = armored.split(/\r\n|\n|\r/).map((line) => line.trim());
+  const normalizedArmor = armored.startsWith("\ufeff") ? armored.slice(1) : armored;
+  const lines = normalizedArmor.split(/\r\n|\n|\r/).map((line) => line.trim());
   let start = 0;
   while (start < lines.length && lines[start] === "") start += 1;
   if (start >= lines.length) {
@@ -252,6 +264,9 @@ function scanPackets(binary: Uint8Array): RawPacket[] {
   if (totalLength === 0) fail("Key data is empty.");
 
   while (pos < totalLength) {
+    if (packets.length >= MAX_PACKETS) {
+      fail("Packet stream contains too many packets.");
+    }
     const first = binary[pos++]!;
     if ((first & 0x80) === 0) {
       fail("Invalid OpenPGP packet header.");
@@ -271,6 +286,9 @@ function scanPackets(binary: Uint8Array): RawPacket[] {
         if (pos >= totalLength) fail("Truncated OpenPGP packet length.");
         lengthByte = binary[pos++]!;
         if (lengthByte >= 224 && lengthByte <= 254) {
+          if (chunks.length >= MAX_PARTIAL_CHUNKS) {
+            fail("Partial packet contains too many chunks.");
+          }
           const chunkLength = 2 ** (lengthByte & 0x1f);
           if (chunkLength > totalLength - pos) fail("Truncated OpenPGP partial body.");
           chunks.push(binary.subarray(pos, pos + chunkLength));
@@ -366,6 +384,98 @@ interface KeyPacketInfo {
   key_id: string;
 }
 
+function malformed(message: string): never {
+  throw new OpenPgpError("MALFORMED_PACKET", message);
+}
+
+function skipMpi(data: Uint8Array, offset: number): number {
+  if (offset + 2 > data.length) malformed("Public key packet is missing an MPI.");
+  const bits = (data[offset]! << 8) | data[offset + 1]!;
+  if (bits === 0) malformed("Public key packet contains an empty MPI.");
+  const byteLength = Math.ceil(bits / 8);
+  const next = offset + 2 + byteLength;
+  if (next > data.length) malformed("Public key packet contains a truncated MPI.");
+  return next;
+}
+
+function skipOid(data: Uint8Array, offset: number): number {
+  if (offset >= data.length) malformed("Public key packet is missing a curve OID.");
+  const length = data[offset]!;
+  if (length === 0) malformed("Public key packet contains an empty curve OID.");
+  const next = offset + 1 + length;
+  if (next > data.length) malformed("Public key packet contains a truncated curve OID.");
+  return next;
+}
+
+function expectEnd(payload: Uint8Array, offset: number): void {
+  if (offset !== payload.length) {
+    malformed("Public key packet has unexpected trailing key material.");
+  }
+}
+
+function skipMpis(payload: Uint8Array, count: number): void {
+  let offset = 0;
+  for (let i = 0; i < count; i += 1) offset = skipMpi(payload, offset);
+  expectEnd(payload, offset);
+}
+
+/** Structural validation of the algorithm-specific public key material. */
+function validateAlgorithmPayload(algorithm: number, payload: Uint8Array): void {
+  switch (algorithm) {
+    case 1: // RSA
+    case 2: // RSA Encrypt-Only
+    case 3: // RSA Sign-Only
+      skipMpis(payload, 2);
+      return;
+    case 16: // ElGamal
+      skipMpis(payload, 3);
+      return;
+    case 17: // DSA
+      skipMpis(payload, 4);
+      return;
+    case 18: {
+      // ECDH: OID, MPI (point), KDF parameters
+      let offset = skipOid(payload, 0);
+      offset = skipMpi(payload, offset);
+      if (offset >= payload.length) malformed("ECDH public key is missing its KDF parameters.");
+      const kdfLength = payload[offset]!;
+      if (kdfLength === 0 || offset + 1 + kdfLength > payload.length) {
+        malformed("ECDH public key has malformed KDF parameters.");
+      }
+      expectEnd(payload, offset + 1 + kdfLength);
+      return;
+    }
+    case 19: // ECDSA
+    case 22: {
+      // EdDSA (legacy): OID, MPI (point)
+      let offset = skipOid(payload, 0);
+      offset = skipMpi(payload, offset);
+      expectEnd(payload, offset);
+      return;
+    }
+    case 25: // X25519
+    case 27: // Ed25519
+      if (payload.length !== 32) {
+        malformed("Modern 255-bit public key material must be 32 bytes.");
+      }
+      return;
+    case 26: // X448
+      if (payload.length !== 56) {
+        malformed("X448 public key material must be 56 bytes.");
+      }
+      return;
+    case 28: // Ed448
+      if (payload.length !== 57) {
+        malformed("Ed448 public key material must be 57 bytes.");
+      }
+      return;
+    default:
+      if (payload.length === 0) {
+        malformed("Public key packet has no key material.");
+      }
+  }
+}
+
 function parseKeyPacketBody(body: Uint8Array): KeyPacketInfo {
   if (body.length < 6) {
     throw new OpenPgpError("MALFORMED_PACKET", "Public key packet is too short.");
@@ -385,6 +495,7 @@ function parseKeyPacketBody(body: Uint8Array): KeyPacketInfo {
     if (body.length > 0xffff) {
       throw new OpenPgpError("MALFORMED_PACKET", "Public key packet is too large for a v4 fingerprint.");
     }
+    validateAlgorithmPayload(algorithm, body.subarray(6));
     const prefixed = new Uint8Array(3 + body.length);
     prefixed[0] = 0x99;
     prefixed[1] = (body.length >> 8) & 0xff;
@@ -407,6 +518,7 @@ function parseKeyPacketBody(body: Uint8Array): KeyPacketInfo {
   if (materialLength !== body.length - 10) {
     throw new OpenPgpError("MALFORMED_PACKET", "v6 public key packet material length does not match.");
   }
+  validateAlgorithmPayload(algorithm, body.subarray(10));
   const prefixed = new Uint8Array(5 + body.length);
   prefixed[0] = 0x9b;
   prefixed[1] = (body.length >>> 24) & 0xff;
@@ -424,20 +536,84 @@ function parseKeyPacketBody(body: Uint8Array): KeyPacketInfo {
   };
 }
 
-const EMAIL_PATTERN =
-  /[^\s<>@(),;:"\[\]]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*/g;
+function isAsciiAlnum(code: number): boolean {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
 
+const EMAIL_DELIMITER_CODES = new Set<number>([
+  ...Array.from(" \t\r\n\f\v<>@(),;:\"[]"),
+].map((char) => char.charCodeAt(0)));
+
+function isLocalpartChar(code: number): boolean {
+  if (code < 0x20 || code === 0x7f) return false;
+  return !EMAIL_DELIMITER_CODES.has(code);
+}
+
+/**
+ * Linear scanner for email addresses in a User ID. Delimiters mirror common
+ * User ID punctuation; domains are validated label-by-label and length-capped
+ * so malformed input cannot trigger backtracking or unbounded matches.
+ */
 export function extractEmails(uid: string): string[] {
   const emails: string[] = [];
-  for (const match of uid.matchAll(EMAIL_PATTERN)) {
-    let email = match[0];
-    const at = email.lastIndexOf("@");
-    if (at <= 0) continue;
-    const local = email.slice(0, at).replace(/^\.+|\.+$/g, "");
-    const domain = email.slice(at + 1);
-    if (local.length === 0 || domain.length === 0) continue;
-    email = `${local}@${domain}`;
-    if (!emails.some((existing) => asciiLower(existing) === asciiLower(email))) {
+  const seen = new Set<string>();
+  for (let i = 0; i < uid.length; i += 1) {
+    if (uid[i] !== "@") continue;
+    let start = i;
+    while (start > 0 && isLocalpartChar(uid.charCodeAt(start - 1))) start -= 1;
+    const local = uid.slice(start, i);
+    if (
+      local.length === 0 ||
+      local.length > 64 ||
+      local.startsWith(".") ||
+      local.endsWith(".") ||
+      local.includes("..")
+    ) {
+      continue;
+    }
+
+    let cursor = i + 1;
+    if (cursor >= uid.length || !isAsciiAlnum(uid.charCodeAt(cursor))) continue;
+    let domainEnd = cursor;
+    let labelCount = 0;
+    let valid = true;
+    for (;;) {
+      const labelStart = cursor;
+      if (!isAsciiAlnum(uid.charCodeAt(cursor))) {
+        valid = false;
+        break;
+      }
+      while (cursor < uid.length) {
+        const code = uid.charCodeAt(cursor);
+        if (isAsciiAlnum(code) || code === 45) cursor += 1;
+        else break;
+      }
+      const label = uid.slice(labelStart, cursor);
+      if (label.length > 63 || label.endsWith("-")) {
+        cursor = labelStart;
+        if (labelCount === 0) valid = false;
+        break;
+      }
+      domainEnd = cursor;
+      labelCount += 1;
+      if (
+        cursor + 1 < uid.length &&
+        uid[cursor] === "." &&
+        isAsciiAlnum(uid.charCodeAt(cursor + 1))
+      ) {
+        cursor += 1;
+        continue;
+      }
+      break;
+    }
+    if (!valid || labelCount === 0) continue;
+    const domain = uid.slice(i + 1, domainEnd);
+    if (domain.length === 0 || domain.length > 253) continue;
+    const email = `${local}@${domain}`;
+    if (email.length > 254) continue;
+    const key = asciiLower(email);
+    if (!seen.has(key)) {
+      seen.add(key);
       emails.push(email);
     }
   }
@@ -472,7 +648,9 @@ export function parsePublicKey(
   let primary: KeyPacketInfo | null = null;
   const uids: string[] = [];
   const emails: string[] = [];
+  const seenEmails = new Set<string>();
   const subkeys: OpenPgpSubkey[] = [];
+  let uidPackets = 0;
 
   for (const packet of packets) {
     if (packet.tag === 5 || packet.tag === 7) {
@@ -493,15 +671,30 @@ export function parsePublicKey(
       continue;
     }
     if (packet.tag === 13) {
+      uidPackets += 1;
+      if (uidPackets > MAX_UIDS) {
+        throw new OpenPgpError("INVALID_UID", "Key block contains too many User ID packets.");
+      }
+      if (packet.body.length === 0) {
+        throw new OpenPgpError("INVALID_UID", "A User ID packet is empty.");
+      }
+      if (packet.body.length > MAX_UID_BYTES) {
+        throw new OpenPgpError("INVALID_UID", "A User ID packet is too large.");
+      }
       let uid: string;
       try {
         uid = new TextDecoder("utf-8", { fatal: true }).decode(packet.body);
       } catch {
         throw new OpenPgpError("INVALID_UTF8", "User ID packet is not valid UTF-8.");
       }
+      if (/[\u0000-\u001f\u007f]/.test(uid)) {
+        throw new OpenPgpError("INVALID_UID", "A User ID packet contains a control character.");
+      }
       uids.push(uid);
       for (const email of extractEmails(uid)) {
-        if (!emails.some((existing) => asciiLower(existing) === asciiLower(email))) {
+        const key = asciiLower(email);
+        if (!seenEmails.has(key)) {
+          seenEmails.add(key);
           emails.push(email);
         }
       }

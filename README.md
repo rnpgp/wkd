@@ -16,17 +16,19 @@ endpoints. No account IDs, mail domains, or secrets are compiled into the code.
   hashing, advanced and direct URL parsing, strict host/path/domain validation,
   and policy-file validation.
 - Pure TypeScript OpenPGP public-key parser: ASCII armor decoding with CRC-24
-  verification, old and new packet headers, secret-key packet rejection, v4
-  and v6 fingerprint and key ID extraction, User ID/email extraction, and a
-  1 MiB size limit.
+  verification, old and new packet headers, partial-body chunk limits, secret-key
+  packet rejection, v4 and v6 fingerprint and key ID extraction, algorithm-specific
+  public key material validation, User ID/email extraction with linear-time
+  scanning, limits of 20 User IDs and 1024 bytes per User ID, and a 1 MiB size
+  limit.
 - D1 storage with committed migrations for domains, keys, local-part entries,
   and an audit log. The store module is the only code that knows SQL.
 - Admin API with fail-closed bearer authentication, DNS TXT domain
   verification through an injectable DNS-over-HTTPS resolver, key publishing,
   rotation, revocation, and metadata inspection.
 - WKD responses return binary OpenPGP keys as `application/octet-stream` with
-  `GET` and `HEAD`, ETag/`If-None-Match` 304 handling, cache headers, and
-  privacy-safe 404 responses.
+  `GET` and `HEAD`, content-derived ETag/`If-None-Match` 304 handling, cache
+  headers, HSTS, `Referrer-Policy: no-referrer`, and privacy-safe 404 responses.
 - Portal page at `/`, documentation at `/docs`, and public health at
   `/api/health`.
 - Self-hosting kit: `wrangler.example.toml`, `npm run instance:new -- <name>`,
@@ -58,13 +60,14 @@ scripts/
   instance-new.ts    `npm run instance:new -- <name>` scaffold generator
 docs/
   deploy.md          Step-by-step deployment, DNS, SaaS, and backup guide
-public/              Brand symbol/wordmark and IBM Plex web fonts
+public/              Brand symbol/wordmark, IBM Plex web fonts (with SIL OFL
+                     text in public/fonts/OFL.txt), and public/_headers
 wrangler.example.toml
 ```
 
 ## Requirements
 
-- Node.js 22 or newer (Node 24 is recommended; tests use the built-in
+- Node.js 22.13 or newer (Node 24 is recommended; tests use the built-in
   `node:sqlite` module).
 - npm.
 - A Cloudflare account with Workers and D1 for deployment. A Cloudflare account
@@ -90,7 +93,8 @@ npm run build
   your own `wrangler.toml`, use `npx wrangler dev --config wrangler.toml`.
 - `npm run instance:new -- <name>` emits an instance directory under
   `instances/<name>/` containing a Wrangler configuration, deployment checklist,
-  and `.dev.vars.example`.
+  and `.dev.vars.example`. Names are 2-59 lowercase letters, digits, or
+  hyphens so `<name>-wkd` fits the 63-character Worker name limit.
 
 ## Quickstart deployment
 
@@ -143,7 +147,7 @@ npm run instance:new -- <name>
 | `DB` | Yes | D1 database binding used by the store layer. |
 | `OPS_TOKEN` | Yes for admin APIs | Secret bearer token for `/api/domains*`. If unset or empty, all admin endpoints fail closed with 401. |
 | `ALLOW_DEV_TOKENS` | No | Development/test only. When set to `true` or `1` and `OPS_TOKEN` is unset, accepts the fixed development token `dev-token`. Never enable in production. |
-| `DNS_RESOLVER_URL` | No | DNS-over-HTTPS JSON resolver URL used for TXT verification. Defaults to `https://cloudflare-dns.com/dns-query`. |
+| `DNS_RESOLVER_URL` | No | DNS-over-HTTPS JSON resolver URL used for TXT verification. Must use HTTPS (HTTP is allowed only for localhost development) and may not contain credentials. Defaults to `https://cloudflare-dns.com/dns-query`. Requests time out after 5 seconds, do not follow redirects, and cap responses at 64 KiB. |
 | `EMAIL` | No | Cloudflare `send_email` binding. When combined with `EMAIL_FROM`, sends best-effort notices to mailboxes on publish and revoke. |
 | `EMAIL_FROM` | No | Sender address for optional mailbox notices. |
 | `POLICY_TEXT` | No | WKD policy file contents. Must contain only valid policy keywords/lines. The default is a comment-only policy. `mailbox-only` is rejected because publishing does not enforce it. |
@@ -193,19 +197,32 @@ logged.
 - Key responses use `Content-Type: application/octet-stream` and contain the
   binary OpenPGP public key, never ASCII armor.
 - Key responses include `ETag`, `Cache-Control: public, max-age=300`, and
-  `Content-Length`. `If-None-Match` returns `304 Not Modified` without a body.
+  `Content-Length`. The ETag is derived from the stored key bytes (SHA-256), so
+  a revocation or other byte update for the same fingerprint invalidates cached
+  copies. `If-None-Match` returns `304 Not Modified` without a body.
+- Every response includes `Strict-Transport-Security` and
+  `Referrer-Policy: no-referrer`; static assets are served with matching headers
+  and immutable caching for fonts via `public/_headers`.
 - Policy files are required for both methods and return `200 text/plain`:
   - Advanced: `https://openpgpkey.<domain>/.well-known/openpgpkey/<domain>/policy`
   - Direct: `https://<domain>/.well-known/openpgpkey/policy`
 - The default policy contains comment lines only. Policy keywords are
-  validated; unknown unnamespaced keywords, invalid values, and
-  `mailbox-only` (not enforced) are rejected.
+  validated; unknown unnamespaced keywords, invalid values, malformed
+  namespaced keywords (namespace must contain valid dot-separated DNS labels;
+  the suffix must not be empty and must not start or end with punctuation),
+  byte lengths over 16 KiB, and `mailbox-only` (not enforced) are rejected.
+  Comment lines may be indented.
 - Unknown hashes, malformed hashes, mismatched domains, invalid `l` values,
   and unknown addresses all return the same privacy-safe `404` response with
   `Cache-Control: no-store`.
 - The service rejects secret-key packets (tags 5 and 7) anywhere in a key
-  block, rejects trailing garbage and malformed packets, and enforces a 1 MiB
-  key size limit.
+  block, rejects trailing garbage and malformed packets, validates
+  algorithm-specific public key material (RSA, DSA, ElGamal, ECDH, ECDSA,
+  legacy EdDSA, X25519/X448/Ed25519/Ed448), caps packet streams at 10,000
+  packets and 4,096 partial-body chunks, rejects control characters in User
+  IDs, and enforces a 1 MiB key size limit. Domain names are capped at 241
+  characters so `_openpgpkey.<domain>` stays within the 253-character DNS name
+  limit.
 
 ### Publishing rules
 
@@ -215,6 +232,24 @@ binary material keyed by fingerprint. Publishing a different key for an
 existing active local-part rotates the active mapping and leaves the previous
 entry inactive; publishing the same key is idempotent. Revoking an entry makes
 subsequent WKD lookups return 404.
+
+Key blocks are limited to 20 User ID packets and 1024 bytes per User ID, with
+no control characters. A key fingerprint may be shared by multiple domains,
+but if it is already used by another domain, publishing different bytes for the
+same fingerprint returns `409 key_conflict`; same-domain updates (such as
+adding a revocation signature) remain allowed because otherwise one domain's
+update would silently change another domain's served bytes.
+
+### Trust model
+
+An instance is a single trust domain: `OPS_TOKEN` authorizes every admin
+operation for every hosted domain. There is no per-domain operator credential.
+Domain verification by DNS TXT proves control of a name at the time of the
+check and is not automatically re-checked or reversible through the API; an
+operator who loses control of a domain must remove its entries and the domain
+record from D1. Because there is only one operator role, `POST /api/domains`
+is idempotent and returns the existing challenge token to that authenticated
+operator. Run separate instances for unrelated organizations.
 
 ### Revocation publication
 
@@ -231,7 +266,8 @@ _openpgpkey.<domain> TXT "rnp-wkd=<verification-token>"
 `POST /api/domains` returns the token and expected record. Add the record,
 wait for DNS propagation, then call `POST /api/domains/<domain>/verify`. The
 service resolves the TXT record through the configured DNS-over-HTTPS JSON
-resolver.
+resolver, decodes the DNS TXT character-strings exactly once, and compares the
+full `rnp-wkd=<token>` value.
 
 For serving keys:
 
@@ -341,18 +377,21 @@ the live database. See [docs/deploy.md](docs/deploy.md) for more detail.
 
 - Admin endpoints fail closed when `OPS_TOKEN` is unset or wrong. Tokens are
   compared in constant time. `ALLOW_DEV_TOKENS` is for local development only.
+  An instance has one operator role; see [Trust model](#trust-model).
 - Request local-parts and query strings are never logged. Access responses for
   unknown, mismatched, and malformed WKD requests are identical.
 - Published keys are validated structurally: secret-key armor and packets are
-  rejected, packet framing is checked, checksums are verified, and key size is
-  capped at 1 MiB.
+  rejected, packet framing and algorithm-specific key material are checked,
+  checksums are verified, User ID counts/sizes and control characters are
+  limited, and key size is capped at 1 MiB.
 - Domain control is proven through a random DNS TXT challenge before keys can
   be published. Verification and key operations are recorded in an audit log
   without raw local-parts.
 - WKD hashing uses SHA-1 because the protocol specifies it; it maps addresses
   to fixed-length identifiers and is not intended to conceal local-parts.
 - All SQL is parameterized and isolated in `src/store/store.ts`. Dynamic HTML
-  values are escaped.
+  values are escaped. Every response carries HSTS and `Referrer-Policy:
+  no-referrer`; serve the Worker only over HTTPS.
 - Never commit `.dev.vars`, `wrangler.toml` with real account IDs, or real
   tokens.
 
@@ -360,4 +399,6 @@ Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-BSD-2-Clause. See [LICENSE](LICENSE).
+BSD-2-Clause. See [LICENSE](LICENSE). Self-hosted IBM Plex fonts are licensed
+under the SIL Open Font License; the license text is in
+`public/fonts/OFL.txt`.

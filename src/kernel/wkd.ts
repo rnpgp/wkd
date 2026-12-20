@@ -55,6 +55,8 @@ export function isValidWkdHash(value: string): boolean {
 }
 
 const DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+/** Bound so `_openpgpkey.<domain>` stays within the 253-character DNS name limit. */
+export const MAX_DOMAIN_LENGTH = 241;
 
 /**
  * Validate and lowercase an ASCII DNS domain name. Returns null when invalid.
@@ -62,7 +64,7 @@ const DOMAIN_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export function normalizeDomain(input: string): string | null {
   if (typeof input !== "string") return null;
   const domain = asciiLower(input);
-  if (domain.length === 0 || domain.length > 253) return null;
+  if (domain.length === 0 || domain.length > MAX_DOMAIN_LENGTH) return null;
   if (domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return null;
   const labels = domain.split(".");
   if (labels.length === 0 || labels.length > 127) return null;
@@ -231,12 +233,12 @@ export function validatePolicyText(text: string): PolicyValidation {
   if (typeof text !== "string") {
     return { ok: false, error: "Policy text must be a string." };
   }
-  if (text.length > 16384) {
+  if (new TextEncoder().encode(text).length > 16384) {
     return { ok: false, error: "Policy text is too long." };
   }
   const lines = text.split(/\r\n|\n|\r/);
   for (const line of lines) {
-    if (line.trim() === "" || line.startsWith("#")) continue;
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
     const match = POLICY_LINE_RE.exec(line);
     if (!match) {
       return { ok: false, error: "Invalid policy keyword line." };
@@ -261,7 +263,7 @@ export function validatePolicyText(text: string): PolicyValidation {
       continue;
     }
     if (keyword === "submission-address") {
-      if (!hasValue || !/^[^\s@]+@[^\s@]+$/.test(value)) {
+      if (!hasValue || value.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(value)) {
         return { ok: false, error: "submission-address requires an address value." };
       }
       continue;
@@ -271,7 +273,10 @@ export function validatePolicyText(text: string): PolicyValidation {
       return { ok: false, error: "Unknown policy keyword." };
     }
     const namespace = keyword.slice(0, underscore);
-    if (!namespace.includes(".") || !/^[a-z][a-z0-9.-]*$/.test(namespace)) {
+    const suffix = keyword.slice(underscore + 1);
+    const NAMESPACE_RE = /^[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z](?:[a-z0-9-]*[a-z0-9])?)+$/;
+    const SUFFIX_RE = /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/;
+    if (!NAMESPACE_RE.test(namespace) || !SUFFIX_RE.test(suffix)) {
       return { ok: false, error: "Unknown policy keyword." };
     }
   }

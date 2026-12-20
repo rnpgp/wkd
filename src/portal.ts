@@ -221,7 +221,7 @@ export function renderDocs(serviceName: string): string {
   <ul>
     <li>Hash: SHA-1 of the UTF-8 local-part after lowercasing ASCII A-Z only, encoded with z-base-32 (32 characters).</li>
     <li>Key responses use <code>Content-Type: application/octet-stream</code> and contain the binary OpenPGP key, never ASCII armor.</li>
-    <li><code>ETag</code> and <code>If-None-Match</code> return <code>304 Not Modified</code> when unchanged.</li>
+    <li>Key <code>ETag</code> values are derived from the stored bytes, so a revocation or update invalidates cached copies; <code>If-None-Match</code> returns <code>304 Not Modified</code> when unchanged.</li>
     <li>An <code>l</code> query value that does not hash to the path identifier returns the same 404 as an unknown address.</li>
     <li>Policy files are <code>text/plain</code>; the default policy contains comment lines only.</li>
   </ul>
@@ -233,7 +233,7 @@ export function renderDocs(serviceName: string): string {
 Content-Type: application/json
 
 {"domain":"example.org"}</code></pre>
-  <p>The response includes a <code>verification_token</code>, the TXT record name <code>_openpgpkey.example.org</code>, and the expected value <code>rnp-wkd=&lt;token&gt;</code>. Calling it again for the same domain is idempotent.</p>
+  <p>The response includes a <code>verification_token</code>, the TXT record name <code>_openpgpkey.example.org</code>, and the expected value <code>rnp-wkd=&lt;token&gt;</code>. Calling it again for the same domain is idempotent and returns the same token to the authenticated operator. The DNS lookup uses the configured HTTPS DNS-over-HTTPS resolver with a 5-second timeout, no redirects, and a 64 KiB response cap.</p>
   <h3>Verify domain ownership</h3>
   <pre><code>POST /api/domains/example.org/verify</code></pre>
   <p>The service performs a DNS TXT lookup through the configured DNS-over-HTTPS resolver and marks the domain verified when a matching record is found.</p>
@@ -242,7 +242,7 @@ Content-Type: application/json
 Content-Type: application/json
 
 {"localparts":["alice"],"key":"-----BEGIN PGP PUBLIC KEY BLOCK-----\\n..."}</code></pre>
-  <p>The key must be an ASCII-armored OpenPGP public key with a User ID containing <code>alice@example.org</code> (case-insensitive). Publishing a different key for an existing local-part makes the new key active and keeps the old entry inactive. Secret-key packets are rejected, and key size is limited to 1 MiB.</p>
+  <p>The key must be an ASCII-armored OpenPGP public key with a User ID containing <code>alice@example.org</code> (case-insensitive). Publishing a different key for an existing local-part makes the new key active and keeps the old entry inactive. Secret-key packets are rejected; key material is validated per algorithm; keys are capped at 1 MiB with at most 20 User IDs of 1024 bytes each; and a fingerprint already used by another domain cannot be changed to different bytes (<code>409 key_conflict</code>).</p>
   <h3>Revoke a published entry</h3>
   <pre><code>DELETE /api/domains/example.org/keys
 Content-Type: application/json
@@ -262,8 +262,10 @@ Content-Type: application/json
   <h2>Privacy and security</h2>
   <ul>
     <li>Request local-parts and query strings are not logged.</li>
-    <li>Administrative endpoints fail closed when <code>OPS_TOKEN</code> is unset.</li>
-    <li>Secret key packets and armor blocks are rejected during validation.</li>
+    <li>Administrative endpoints fail closed when <code>OPS_TOKEN</code> is unset. One operator token governs all hosted domains on an instance; run separate instances for separate trust domains.</li>
+    <li>Secret key packets and armor blocks are rejected during validation; packet framing, algorithm-specific key material, and User ID limits are enforced.</li>
+    <li>Every response sends HSTS and <code>Referrer-Policy: no-referrer</code>; serve the Worker over HTTPS only.</li>
+    <li>Domain verification persists once completed; there is no API to unverify or delete a domain.</li>
     <li>All SQL uses parameterized statements and the storage module is the only code that knows SQL.</li>
   </ul>
 </article>

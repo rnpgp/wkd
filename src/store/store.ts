@@ -47,6 +47,12 @@ export interface ActiveKeyMaterial {
   updated_at: string;
 }
 
+export interface KeyUsage {
+  id: number;
+  key_material: Uint8Array;
+  domainIds: number[];
+}
+
 export interface DomainSummary {
   domain: string;
   verified: boolean;
@@ -235,6 +241,23 @@ export class WkdStore {
       [now, now, domain],
     );
     return this.getDomain(domain);
+  }
+
+  async getKeyUsage(fingerprint: string): Promise<KeyUsage | null> {
+    const row = await this.driver.get<{ id: number; key_material: unknown }>(
+      "SELECT id, key_material FROM keys WHERE fingerprint = ?",
+      [fingerprint],
+    );
+    if (!row) return null;
+    const entries = await this.driver.all<{ domain_id: number }>(
+      "SELECT DISTINCT domain_id FROM wkd_entries WHERE key_id = ?",
+      [row.id],
+    );
+    return {
+      id: Number(row.id),
+      key_material: toBytes(row.key_material),
+      domainIds: entries.map((entry) => Number(entry.domain_id)),
+    };
   }
 
   async upsertKey(key: KeyInput): Promise<KeyMetadata> {

@@ -16,6 +16,7 @@ import {
   wkdHash,
 } from "./kernel/wkd";
 import { sha1, toHex } from "./kernel/sha1";
+import { sha256 } from "./kernel/sha256";
 import { renderDocs, renderPortal } from "./portal";
 import { D1Driver } from "./store/d1";
 import { WkdStore } from "./store/store";
@@ -50,6 +51,8 @@ function jsonResponse(
   headers.set("Content-Type", "application/json; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Length", String(bytes.length));
   for (const [key, value] of Object.entries(extraHeaders)) {
     headers.set(key, value);
@@ -71,6 +74,8 @@ function methodNotAllowed(allow: string, json = false): Response {
   headers.set("Allow", allow);
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (json) {
     headers.set("Content-Type", "application/json; charset=utf-8");
     return new Response(
@@ -88,6 +93,8 @@ function plainResponse(status: number, text: string, headOnly = false): Response
   headers.set("Content-Type", "text/plain; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Length", String(bytes.length));
   return new Response(headOnly ? null : bytes, { status, headers });
 }
@@ -97,6 +104,8 @@ function privacyNotFound(headOnly: boolean): Response {
   headers.set("Content-Type", "text/plain; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Length", String(textEncoder.encode("Not Found\n").length));
   return new Response(headOnly ? null : "Not Found\n", { status: 404, headers });
 }
@@ -110,6 +119,7 @@ function htmlResponse(html: string, headOnly: boolean): Response {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("X-Frame-Options", "DENY");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set(
     "Content-Security-Policy",
     "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'",
@@ -132,13 +142,15 @@ function keyResponse(request: Request, method: string, key: {
   fingerprint: string;
   key_material: Uint8Array;
 }): Response {
-  const etag = `"${key.fingerprint}"`;
+  const etag = `"key-${toHex(sha256(key.key_material))}"`;
   const cacheControl = "public, max-age=300";
   if (etagMatches(request.headers.get("If-None-Match"), etag)) {
     const headers = new Headers();
     headers.set("ETag", etag);
     headers.set("Cache-Control", cacheControl);
     headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     return new Response(null, { status: 304, headers });
   }
   const headers = new Headers();
@@ -147,6 +159,8 @@ function keyResponse(request: Request, method: string, key: {
   headers.set("Cache-Control", cacheControl);
   headers.set("ETag", etag);
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
@@ -162,6 +176,8 @@ function policyResponse(request: Request, method: string, text: string): Respons
     headers.set("ETag", etag);
     headers.set("Cache-Control", cacheControl);
     headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     return new Response(null, { status: 304, headers });
   }
   const headers = new Headers();
@@ -170,6 +186,8 @@ function policyResponse(request: Request, method: string, text: string): Respons
   headers.set("Cache-Control", cacheControl);
   headers.set("ETag", etag);
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
@@ -181,15 +199,40 @@ type JsonBodyResult =
   | { ok: false; status: number; error: string; message: string };
 
 async function readJsonObject(request: Request, maxBytes: number): Promise<JsonBodyResult> {
-  let text: string;
-  try {
-    text = await request.text();
-  } catch {
-    return { ok: false, status: 400, error: "invalid_request", message: "Unable to read request body." };
+  const tooLarge: JsonBodyResult = {
+    ok: false,
+    status: 413,
+    error: "payload_too_large",
+    message: "Request body is too large.",
+  };
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) return tooLarge;
   }
-  const byteLength = textEncoder.encode(text).length;
-  if (byteLength > maxBytes) {
-    return { ok: false, status: 413, error: "payload_too_large", message: "Request body is too large." };
+
+  let text = "";
+  if (request.body !== null) {
+    const reader = request.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel();
+            return tooLarge;
+          }
+          text += decoder.decode(value, { stream: true });
+        }
+      }
+      text += decoder.decode();
+    } catch {
+      return { ok: false, status: 400, error: "invalid_request", message: "Unable to read request body." };
+    }
   }
   if (text.trim().length === 0) {
     return { ok: false, status: 400, error: "invalid_json", message: "Request body must be valid JSON." };
@@ -431,6 +474,27 @@ export function createApp(env: Env, options: AppOptions = {}): WkdApp {
         "uid_mismatch",
         "The public key does not contain a User ID matching each requested localpart.",
       );
+    }
+
+    const existingUsage = await store.getKeyUsage(parsedKey.fingerprint);
+    if (existingUsage) {
+      let sameMaterial = existingUsage.key_material.length === parsedKey.binary.length;
+      if (sameMaterial) {
+        for (let i = 0; i < parsedKey.binary.length; i += 1) {
+          if (existingUsage.key_material[i] !== parsedKey.binary[i]) {
+            sameMaterial = false;
+            break;
+          }
+        }
+      }
+      const usedByOtherDomain = existingUsage.domainIds.some((id) => id !== domainRecord.id);
+      if (!sameMaterial && usedByOtherDomain) {
+        return jsonError(
+          409,
+          "key_conflict",
+          "This key fingerprint is already published under another domain with different key material.",
+        );
+      }
     }
 
     const metadata = await store.upsertKey({

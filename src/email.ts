@@ -15,25 +15,29 @@ export async function notifyKeyChange(
 ): Promise<void> {
   if (!env.EMAIL || !env.EMAIL_FROM) return;
   const service = resolveServiceName(env);
-  for (const localpart of localparts) {
-    const to = `${localpart}@${domain}`;
-    const subject =
-      action === "published"
-        ? `OpenPGP key published for ${to}`
-        : `OpenPGP key removed for ${to}`;
-    const text =
-      action === "published"
-        ? `A public key${fingerprint ? ` (${fingerprint})` : ""} for ${to} has been published in the ${service} Web Key Directory.`
-        : `A public key for ${to} has been removed from the ${service} Web Key Directory.`;
-    try {
-      await env.EMAIL.send({
-        from: env.EMAIL_FROM,
-        to,
-        subject,
-        text,
-      });
-    } catch {
-      // Notification delivery is optional and best effort.
-    }
-  }
+  const binding = env.EMAIL;
+  const from = env.EMAIL_FROM;
+  await Promise.all(
+    localparts.map(async (localpart) => {
+      const to = `${localpart}@${domain}`;
+      const subject =
+        action === "published"
+          ? `OpenPGP key published for ${to}`
+          : `OpenPGP key removed for ${to}`;
+      const text =
+        action === "published"
+          ? `A public key${fingerprint ? ` (${fingerprint})` : ""} for ${to} has been published in the ${service} Web Key Directory.`
+          : `A public key for ${to} has been removed from the ${service} Web Key Directory.`;
+      try {
+        await binding.send({
+          from,
+          to,
+          subject,
+          text,
+        });
+      } catch {
+        // Notification delivery is optional and best effort.
+      }
+    }),
+  );
 }

@@ -7,7 +7,7 @@ backups.
 
 ## Prerequisites
 
-- Node.js 22 or newer (Node 24 recommended) and npm.
+- Node.js 22.13 or newer (Node 24 recommended) and npm.
 - A Cloudflare account with Workers enabled.
 - Wrangler authenticated for your account (`npx wrangler login` or a
   `CLOUDFLARE_API_TOKEN` in your shell environment; never commit tokens).
@@ -26,6 +26,9 @@ configuration uses a placeholder D1 `database_id` and works locally for
   `[vars]`.
 - `README.md`: a deployment checklist with the exact commands for that name.
 - `.dev.vars.example`: local development secrets template.
+
+Names are 2-59 lowercase letters, digits, or hyphens so `<name>-wkd` fits the
+63-character Worker name limit.
 
 Follow the generated checklist. Instance directories are gitignored so
 operator-specific IDs cannot be accidentally committed.
@@ -54,6 +57,10 @@ Edit `wrangler.toml`:
 - `[vars]`: set `SERVICE_NAME` and optionally `DNS_RESOLVER_URL` and
   `POLICY_TEXT`.
 - `[assets]`: serves the portal fonts and brand assets from `public/`.
+  `public/_headers` adds `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, HSTS, and immutable caching for fonts and
+  short caching for brand assets. `public/fonts/OFL.txt` carries the IBM Plex
+  SIL Open Font License.
 - Optional email notifications: add an `EMAIL_FROM` variable and a
   `[[send_email]]` binding named `EMAIL` when you want publication/revocation
   notices. Notifications are best effort and never block the API.
@@ -105,11 +112,16 @@ in production.
 Optional variables:
 
 - `DNS_RESOLVER_URL`: DNS-over-HTTPS JSON endpoint used for TXT verification.
+  Must be HTTPS (HTTP only for localhost development), no credentials in the
+  URL, 5-second timeout, no redirects followed, 64 KiB response cap.
   Default: `https://cloudflare-dns.com/dns-query`.
 - `POLICY_TEXT`: WKD policy file content. Comment lines and valid policy
-  keywords are accepted. `mailbox-only` is rejected because the service does
-  not enforce mailbox-only User IDs.
-- `EMAIL_FROM` with the `EMAIL` binding: best-effort mailbox notices.
+  keywords are accepted; files are capped at 16 KiB and namespaced keywords
+  must use valid dot-separated DNS labels with a non-empty suffix.
+  `mailbox-only` is rejected because the service does not enforce mailbox-only
+  User IDs.
+- `EMAIL_FROM` with the `EMAIL` binding: best-effort mailbox notices, sent in
+  parallel and never blocking the API response.
 
 ### 4. Validate and deploy
 
@@ -160,10 +172,12 @@ Every mail domain must prove control with a TXT record:
    ```
 
 The Worker queries `_openpgpkey.<domain>` TXT through `DNS_RESOLVER_URL`
-(Cloudflare DoH JSON by default) and matches the exact
-`rnp-wkd=<verification_token>` value. A `400` means the record was missing or
-did not match; wait for propagation and retry. The challenge is idempotent:
-calling `POST /api/domains` again returns the same token.
+(Cloudflare DoH JSON by default), decodes RDATA once, and matches the exact
+`rnp-wkd=<verification_token>` value. A `400` means the record was missing,
+the lookup failed/timed out, or the value did not match; wait for propagation
+and retry. The challenge is idempotent: calling `POST /api/domains` again
+returns the same token to the authenticated operator. Domain names are capped
+at 241 characters so `_openpgpkey.<domain>` fits the DNS name limit.
 
 ### Serving the advanced method
 
@@ -239,7 +253,13 @@ jq -n --arg key "$KEY" '{localparts:["alice"], key:$key}' | \
 
 The response contains key metadata and active entries. Publishing a different
 key for the same local-part rotates the mapping; the previous entry is marked
-inactive. Revoke with:
+inactive. Key blocks are validated structurally, including
+algorithm-specific public key material, and limited to 20 User IDs of at most
+1024 bytes each with no control characters, 10,000 packets, 4,096 partial-body
+chunks, and 1 MiB total size. A fingerprint already used by another domain
+cannot be given different key bytes (`409 key_conflict`); same-domain updates
+that change bytes (such as adding a revocation signature) are allowed. Revoke
+with:
 
 ```sh
 curl -sS -X DELETE https://<worker-host>/api/domains/example.org/keys \
@@ -254,14 +274,24 @@ return metadata only and never return key material or verification tokens.
 
 ### Revocation publication
 
-Upload the updated transferable public key block containing the key revocation signature with the regular publish request (`PUT /api/domains/<domain>/keys`). The stored binary block includes the revocation signature and is returned unchanged by WKD lookups. To stop publishing an address entirely, revoke its entry with `DELETE /api/domains/<domain>/keys`.
+Upload the updated transferable public key block containing the key revocation signature with the regular publish request (`PUT /api/domains/<domain>/keys`). The stored binary block includes the revocation signature and is returned unchanged by WKD lookups. Lookup ETags are derived from the stored key bytes (SHA-256), so clients holding the previous ETag receive the updated key instead of a 304. To stop publishing an address entirely, revoke its entry with `DELETE /api/domains/<domain>/keys`.
+
+### Trust model
+
+The instance is a single trust domain: `OPS_TOKEN` authorizes all admin
+operations across every hosted domain, with no per-domain operator identity.
+DNS TXT verification proves domain control at the time of verification; there
+is no API to re-verify or delete a domain, so an operator that loses control of
+a domain must remove its entries and the domain row directly in D1. Run
+separate instances for unrelated organizations.
 
 ## Verification checklist
 
 - `GET /api/health` returns `status: "ok"`.
 - Portal `/` renders with fonts/brand assets from `[assets]`.
 - `GET` and `HEAD` advanced and direct lookup URLs return
-  `application/octet-stream`, an `ETag`, and cache headers.
+  `application/octet-stream`, an `ETag`, cache headers, HSTS, and
+  `Referrer-Policy: no-referrer`.
 - `If-None-Match` returns `304`.
 - Unknown addresses and mismatched `l` values return identical `404` bodies.
 - Advanced and direct policy paths return `200 text/plain`.
@@ -312,7 +342,11 @@ restore. Check your plan's retention window before relying on it.
   `ALLOW_DEV_TOKENS` should not be enabled.
 - **Verify returns 400**: confirm the TXT record is exactly
   `rnp-wkd=<token>` at `_openpgpkey.<domain>`, wait for DNS propagation, and
-  check that `DNS_RESOLVER_URL` is reachable from the Worker.
+  check that `DNS_RESOLVER_URL` is reachable from the Worker, uses HTTPS, and
+  answers within 5 seconds without redirecting.
+- **Publish returns 409 `key_conflict`**: the same fingerprint is already used
+  by another domain with different key bytes. Use separate instances/keys per
+  trust domain or publish identical bytes.
 - **Lookup returns 404 for a published key**: confirm the domain is verified,
   the entry is active (`GET /api/domains/<domain>/keys`), and the URL uses the
   exact host/path shape for the advanced or direct method.

@@ -57,21 +57,65 @@ export function txtContainsChallenge(records: string[], token: string): boolean 
   return records.some((record) => normalizeTxtRecord(record) === expected);
 }
 
+const DOH_TIMEOUT_MS = 5000;
+const MAX_DOH_RESPONSE_BYTES = 64 * 1024;
+const MAX_DNS_NAME_LENGTH = 253;
+
+function parseResolverUrl(resolverUrl: string): URL {
+  let url: URL;
+  try {
+    url = new URL(resolverUrl);
+  } catch {
+    throw new Error("Invalid DNS resolver URL.");
+  }
+  const localHost =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && localHost)) {
+    throw new Error("DNS resolver URL must use HTTPS.");
+  }
+  if (url.username || url.password) {
+    throw new Error("DNS resolver URL must not contain credentials.");
+  }
+  return url;
+}
+
 export async function lookupTxtViaDoh(
   name: string,
   resolverUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<string[]> {
-  const url = new URL(resolverUrl);
+  if (name.length === 0 || name.length > MAX_DNS_NAME_LENGTH) {
+    throw new Error("DNS query name is invalid or too long.");
+  }
+  const url = parseResolverUrl(resolverUrl);
   url.searchParams.set("name", name);
   url.searchParams.set("type", "TXT");
+  const signal =
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(DOH_TIMEOUT_MS)
+      : undefined;
   const response = await fetchImpl(url.toString(), {
     headers: { accept: "application/dns-json" },
+    redirect: "manual",
+    signal,
   });
   if (!response.ok) {
     throw new Error(`DNS resolver returned HTTP ${response.status}.`);
   }
-  const data = (await response.json()) as DohResponse;
+  const declaredLength = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_DOH_RESPONSE_BYTES) {
+    throw new Error("DNS resolver response is too large.");
+  }
+  const body = await response.text();
+  if (body.length > MAX_DOH_RESPONSE_BYTES) {
+    throw new Error("DNS resolver response is too large.");
+  }
+  let data: DohResponse;
+  try {
+    data = JSON.parse(body) as DohResponse;
+  } catch {
+    throw new Error("DNS resolver returned invalid JSON.");
+  }
   if (typeof data.Status === "number" && data.Status !== 0) {
     // NXDOMAIN and other negative answers simply yield no TXT records.
     return [];
@@ -80,7 +124,8 @@ export async function lookupTxtViaDoh(
   const records: string[] = [];
   for (const answer of answers) {
     if (answer.type === 16 && typeof answer.data === "string") {
-      records.push(decodeTxtRecordData(answer.data));
+      // Return raw RDATA; txtContainsChallenge normalizes (decodes) it once.
+      records.push(answer.data);
     }
   }
   return records;

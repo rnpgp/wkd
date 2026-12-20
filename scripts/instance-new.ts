@@ -7,11 +7,11 @@ export interface InstanceOptions {
   rootDir?: string;
 }
 
-const NAME_RE = /^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/;
+const NAME_RE = /^[a-z0-9][a-z0-9-]{0,57}[a-z0-9]$/;
 
 export function validateInstanceName(name: string): string | null {
   if (!NAME_RE.test(name)) {
-    return "Instance name must be 2-63 lowercase letters, digits, or hyphens, starting with a letter or digit.";
+    return "Instance name must be 2-59 lowercase letters, digits, or hyphens, starting with a letter or digit.";
   }
   return null;
 }
