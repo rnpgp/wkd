@@ -1,0 +1,28 @@
+{
+  "name": "rnp-wkd",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reusable Web Key Directory (WKD) service on Cloudflare Workers",
+  "license": "BSD-2-Clause",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev --config wrangler.example.toml",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "wrangler deploy --dry-run --config wrangler.example.toml --outdir dist",
+    "instance:new": "tsx scripts/instance-new.ts",
+    "migrate:local": "wrangler d1 migrations apply DB --local --config wrangler.example.toml",
+    "migrate:remote": "wrangler d1 migrations apply DB --remote --config wrangler.toml"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
+  }
+}
