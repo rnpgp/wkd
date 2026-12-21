@@ -20,9 +20,9 @@ export function timingSafeEqualStrings(a: string, b: string): boolean {
 export function authenticate(request: Request, env: Env): boolean {
   const header = request.headers.get("Authorization");
   if (!header) return false;
-  const match = /^Bearer[ \t]+(.+)$/i.exec(header);
+  const match = /^Bearer[ \t]+(\S+)$/i.exec(header);
   if (!match) return false;
-  const token = match[1]!.trim();
+  const token = match[1]!;
   if (token.length === 0) return false;
 
   const opsToken = env.OPS_TOKEN;

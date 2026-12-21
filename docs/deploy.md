@@ -290,8 +290,9 @@ separate instances for unrelated organizations.
 - `GET /api/health` returns `status: "ok"`.
 - Portal `/` renders with fonts/brand assets from `[assets]`.
 - `GET` and `HEAD` advanced and direct lookup URLs return
-  `application/octet-stream`, an `ETag`, cache headers, HSTS, and
-  `Referrer-Policy: no-referrer`.
+  `application/octet-stream`, an `ETag`, cache headers, HSTS,
+  `Referrer-Policy: no-referrer`, COOP/CORP, and
+  `X-Permitted-Cross-Domain-Policies: none`.
 - `If-None-Match` returns `304`.
 - Unknown addresses and mismatched `l` values return identical `404` bodies.
 - Advanced and direct policy paths return `200 text/plain`.

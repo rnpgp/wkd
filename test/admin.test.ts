@@ -107,6 +107,11 @@ describe("admin authentication", () => {
     });
     expect(basicAuth.status).toBe(401);
 
+    const trailingToken = await call(app, "/api/domains", {
+      headers: { authorization: "Bearer ops-token extra" },
+    });
+    expect(trailingToken.status).toBe(401);
+
     const emptyToken = await call(app, "/api/domains", {
       headers: { authorization: "Bearer " },
     });

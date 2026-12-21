@@ -18,6 +18,8 @@ describe("static assets", () => {
     const headers = readFileSync(headersPath, "utf8");
     expect(headers).toContain("Strict-Transport-Security: max-age=31536000; includeSubDomains");
     expect(headers).toContain("Referrer-Policy: no-referrer");
+    expect(headers).toContain("Cross-Origin-Opener-Policy: same-origin");
+    expect(headers).toContain("Cross-Origin-Resource-Policy: same-origin");
     expect(headers).toContain("/fonts/*");
     expect(headers).toContain("Cache-Control: public, max-age=31536000, immutable");
   });
