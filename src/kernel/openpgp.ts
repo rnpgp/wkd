@@ -191,7 +191,7 @@ export function decodeAsciiArmor(armored: string, maxBytes = MAX_KEY_BYTES): Uin
     bodyLines = inner.slice(blankIndex + 1);
   }
   for (const header of headers) {
-    if (!/^[A-Za-z0-9-]+:.*$/.test(header)) {
+    if (!/^[A-Za-z0-9-]+:.*$/.test(header) || /[\u0000-\u001f\u007f]/.test(header)) {
       throw new OpenPgpError("INVALID_ARMOR", "Malformed ASCII armor header.");
     }
   }
