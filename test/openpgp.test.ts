@@ -111,6 +111,14 @@ describe("OpenPGP public key parsing", () => {
     expectOpenPgpError(() => decodeAsciiArmor(badPadding), "INVALID_BASE64");
   });
 
+  it("rejects control characters in armor headers", () => {
+    const damaged = aliceArmor.replace(
+      "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n",
+      "-----BEGIN PGP PUBLIC KEY BLOCK-----\nComment: bad\u0007value\n\n",
+    );
+    expectOpenPgpError(() => parsePublicKey(damaged), "INVALID_ARMOR");
+  });
+
   it("rejects trailing garbage after the armor footer", () => {
     expectOpenPgpError(() => parsePublicKey(`${aliceArmor}\ngarbage\n`), "INVALID_ARMOR");
   });
