@@ -52,6 +52,9 @@ function jsonResponse(
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Length", String(bytes.length));
   for (const [key, value] of Object.entries(extraHeaders)) {
@@ -75,6 +78,9 @@ function methodNotAllowed(allow: string, json = false): Response {
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (json) {
     headers.set("Content-Type", "application/json; charset=utf-8");
@@ -94,6 +100,9 @@ function plainResponse(status: number, text: string, headOnly = false): Response
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Length", String(bytes.length));
   return new Response(headOnly ? null : bytes, { status, headers });
@@ -105,6 +114,9 @@ function privacyNotFound(headOnly: boolean): Response {
   headers.set("Cache-Control", "no-store");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Length", String(textEncoder.encode("Not Found\n").length));
   return new Response(headOnly ? null : "Not Found\n", { status: 404, headers });
@@ -118,6 +130,9 @@ function htmlResponse(html: string, headOnly: boolean): Response {
   headers.set("Content-Length", String(bytes.length));
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set(
@@ -150,6 +165,9 @@ function keyResponse(request: Request, method: string, key: {
     headers.set("Cache-Control", cacheControl);
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Referrer-Policy", "no-referrer");
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    headers.set("X-Permitted-Cross-Domain-Policies", "none");
     headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     return new Response(null, { status: 304, headers });
   }
@@ -160,6 +178,9 @@ function keyResponse(request: Request, method: string, key: {
   headers.set("ETag", etag);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });
@@ -177,6 +198,9 @@ function policyResponse(request: Request, method: string, text: string): Respons
     headers.set("Cache-Control", cacheControl);
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Referrer-Policy", "no-referrer");
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    headers.set("Cross-Origin-Resource-Policy", "same-origin");
+    headers.set("X-Permitted-Cross-Domain-Policies", "none");
     headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     return new Response(null, { status: 304, headers });
   }
@@ -187,6 +211,9 @@ function policyResponse(request: Request, method: string, text: string): Respons
   headers.set("ETag", etag);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  headers.set("X-Permitted-Cross-Domain-Policies", "none");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });

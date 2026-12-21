@@ -200,9 +200,11 @@ logged.
   `Content-Length`. The ETag is derived from the stored key bytes (SHA-256), so
   a revocation or other byte update for the same fingerprint invalidates cached
   copies. `If-None-Match` returns `304 Not Modified` without a body.
-- Every response includes `Strict-Transport-Security` and
-  `Referrer-Policy: no-referrer`; static assets are served with matching headers
-  and immutable caching for fonts via `public/_headers`.
+- Every response includes `Strict-Transport-Security`,
+  `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Resource-Policy: same-origin`, and
+  `X-Permitted-Cross-Domain-Policies: none`; static assets are served with
+  matching headers and immutable caching for fonts via `public/_headers`.
 - Policy files are required for both methods and return `200 text/plain`:
   - Advanced: `https://openpgpkey.<domain>/.well-known/openpgpkey/<domain>/policy`
   - Direct: `https://<domain>/.well-known/openpgpkey/policy`

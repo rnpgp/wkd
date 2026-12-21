@@ -92,6 +92,9 @@ describe("end-to-end WKD lookup", () => {
     expect(advanced.headers.get("cache-control")).toContain("max-age=300");
     expect(advanced.headers.get("strict-transport-security")).toContain("max-age=31536000");
     expect(advanced.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(advanced.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(advanced.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(advanced.headers.get("x-permitted-cross-domain-policies")).toBe("none");
     expect(advanced.headers.get("etag")).toBe(expectedEtag);
     expect(advanced.headers.get("content-length")).toBe(String(expectedBytes.length));
     const advancedBytes = Buffer.from(await advanced.arrayBuffer());
@@ -154,6 +157,7 @@ describe("end-to-end WKD lookup", () => {
     expect(await unknownHash.text()).toBe(mismatchBody);
     expect(mismatch.headers.get("cache-control")).toBe("no-store");
     expect(mismatch.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(mismatch.headers.get("cross-origin-resource-policy")).toBe("same-origin");
 
     const directMismatch = await app.fetch(
       new Request(`https://rnp/.well-known/openpgpkey/hu/${ALICE_HASH}?l=bob`),
