@@ -5,13 +5,13 @@ steps, migration policy and deployment/rollback cadence for the WKD service.
 
 ## Versioning
 
-The WKD service is a service, not a client library. Releases use Semantic
+The WKD service is a hosted service, not a client library. Releases use Semantic
 Versioning (`MAJOR.MINOR.PATCH`):
 
 - **MAJOR** — a breaking API, storage-schema or protocol change that requires
   coordinated client changes or a destructive migration.
 - **MINOR** — backwards-compatible API endpoints, portal features, protocol
-  additions (for example HKP/HKS or VKSM endpoints) or new configuration
+  additions (for example WKD direct/advanced lookup support) or new configuration
   variables that keep existing deployments working.
 - **PATCH** — backwards-compatible fixes, security hardening, dependency
   updates and documentation corrections.
@@ -54,10 +54,10 @@ Every tagged release attaches:
 
 | Artifact | Contents |
 | --- | --- |
-| `rnp-WKD service-vX.Y.Z-source.tar.gz` | `git archive` of the tagged commit. |
-| `rnp-WKD service-vX.Y.Z-worker.tar.gz` | Wrangler dry-run Worker bundle (`dist/`). |
-| `rnp-WKD service-vX.Y.Z-sbom.cdx.json` | CycloneDX SBOM generated with `npm sbom`. |
-| `rnp-WKD service-vX.Y.Z-SHA256SUMS` | SHA-256 checksums for the three archives above. |
+| `rnp-wkd-vX.Y.Z-source.tar.gz` | `git archive` of the tagged commit. |
+| `rnp-wkd-vX.Y.Z-worker.tar.gz` | Wrangler dry-run Worker bundle (`dist/`). |
+| `rnp-wkd-vX.Y.Z-sbom.cdx.json` | CycloneDX SBOM generated with `npm sbom`. |
+| `rnp-wkd-vX.Y.Z-SHA256SUMS` | SHA-256 checksums for the three archives above. |
 
 The two archives and the SBOM are covered by a GitHub build-provenance
 attestation (SLSA provenance) created with
@@ -65,9 +65,9 @@ attestation (SLSA provenance) created with
 deploying it:
 
 ```sh
-sha256sum -c rnp-WKD service-vX.Y.Z-SHA256SUMS
-gh attestation verify rnp-WKD service-vX.Y.Z-worker.tar.gz --repo rnpgp/WKD service
-gh attestation verify rnp-WKD service-vX.Y.Z-sbom.cdx.json --repo rnpgp/WKD service
+sha256sum -c rnp-wkd-vX.Y.Z-SHA256SUMS
+gh attestation verify rnp-wkd-vX.Y.Z-worker.tar.gz --repo rnpgp/wkd
+gh attestation verify rnp-wkd-vX.Y.Z-sbom.cdx.json --repo rnpgp/wkd
 ```
 
 The checksum file binds the artifacts together; the attestation binds them to
