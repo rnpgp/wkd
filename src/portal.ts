@@ -242,7 +242,7 @@ Content-Type: application/json
 Content-Type: application/json
 
 {"localparts":["alice"],"key":"-----BEGIN PGP PUBLIC KEY BLOCK-----\\n..."}</code></pre>
-  <p>The key must be an ASCII-armored OpenPGP public key with a User ID containing <code>alice@example.org</code> (case-insensitive). Publishing a different key for an existing local-part makes the new key active and keeps the old entry inactive. Secret-key packets are rejected; key material is validated per algorithm; keys are capped at 1 MiB with at most 20 User IDs of 1024 bytes each; and a fingerprint already used by another domain cannot be changed to different bytes (<code>409 key_conflict</code>).</p>
+  <p>The key must be an ASCII-armored OpenPGP public key with a User ID containing <code>alice@example.org</code> (case-insensitive). Publishing a different key for an existing local-part makes the new key active and keeps the old entry inactive. Secret-key packets are rejected; key material is validated per algorithm, including exact post-quantum material lengths (RFC 9980 code points 30-36 and draft-ietf-openpgp-nist-bp-comp code points 37-44); keys are capped at 1 MiB with at most 20 User IDs of 1024 bytes each; and a fingerprint already used by another domain cannot be changed to different bytes (<code>409 key_conflict</code>).</p>
   <h3>Revoke a published entry</h3>
   <pre><code>DELETE /api/domains/example.org/keys
 Content-Type: application/json
@@ -263,7 +263,7 @@ Content-Type: application/json
   <ul>
     <li>Request local-parts and query strings are not logged.</li>
     <li>Administrative endpoints fail closed when <code>OPS_TOKEN</code> is unset. One operator token governs all hosted domains on an instance; run separate instances for separate trust domains.</li>
-    <li>Secret key packets and armor blocks are rejected during validation; packet framing, algorithm-specific key material, and User ID limits are enforced.</li>
+    <li>Secret key packets and armor blocks are rejected during validation; packet framing, classical and post-quantum algorithm-specific key material, and User ID limits are enforced. Key metadata reports <code>algorithm_name</code> and <code>algorithm_source</code>, with draft code points marked <code>draft-ietf-openpgp-nist-bp-comp</code>.</li>
     <li>Every response sends HSTS and <code>Referrer-Policy: no-referrer</code>; serve the Worker over HTTPS only.</li>
     <li>Domain verification persists once completed; there is no API to unverify or delete a domain.</li>
     <li>All SQL uses parameterized statements and the storage module is the only code that knows SQL.</li>

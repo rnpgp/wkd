@@ -17,10 +17,12 @@ endpoints. No account IDs, mail domains, or secrets are compiled into the code.
   and policy-file validation.
 - Pure TypeScript OpenPGP public-key parser: ASCII armor decoding with CRC-24
   verification, old and new packet headers, partial-body chunk limits, secret-key
-  packet rejection, v4 and v6 fingerprint and key ID extraction, algorithm-specific
-  public key material validation, User ID/email extraction with linear-time
-  scanning, limits of 20 User IDs and 1024 bytes per User ID, and a 1 MiB size
-  limit.
+  packet rejection, v4 and v6 fingerprint and key ID extraction, classical and
+  post-quantum public key material validation (RFC 9980 code points 30-36 and
+  draft-ietf-openpgp-nist-bp-comp code points 37-44, marked as draft), User
+  ID/email extraction with linear-time scanning, limits of 20 User IDs and 1024
+  bytes per User ID, and a 1 MiB size limit. Unknown algorithms remain accepted as
+  opaque material.
 - D1 storage with committed migrations for domains, keys, local-part entries,
   and an audit log. The store module is the only code that knows SQL.
 - Admin API with fail-closed bearer authentication, DNS TXT domain
@@ -220,9 +222,13 @@ logged.
 - The service rejects secret-key packets (tags 5 and 7) anywhere in a key
   block, rejects trailing garbage and malformed packets, validates
   algorithm-specific public key material (RSA, DSA, ElGamal, ECDH, ECDSA,
-  legacy EdDSA, X25519/X448/Ed25519/Ed448), caps packet streams at 10,000
-  packets and 4,096 partial-body chunks, rejects control characters in User
-  IDs, and enforces a 1 MiB key size limit. Domain names are capped at 241
+  legacy EdDSA, X25519/X448/Ed25519/Ed448, ML-DSA composites, ML-KEM
+  composites, and SLH-DSA-SHAKE), caps packet streams at 10,000 packets and
+  4,096 partial-body chunks, rejects control characters in User IDs, and
+  enforces a 1 MiB key size limit. Public post-quantum code points 30-36 are from
+  RFC 9980; 37-44 are from draft-ietf-openpgp-nist-bp-comp and are reported as
+  draft in metadata. Every key metadata response includes `algorithm_name` and
+  `algorithm_source` (or `null` for classical and unknown algorithms). Domain names are capped at 241
   characters so `_openpgpkey.<domain>` stays within the 253-character DNS name
   limit.
 
@@ -383,9 +389,10 @@ the live database. See [docs/deploy.md](docs/deploy.md) for more detail.
 - Request local-parts and query strings are never logged. Access responses for
   unknown, mismatched, and malformed WKD requests are identical.
 - Published keys are validated structurally: secret-key armor and packets are
-  rejected, packet framing and algorithm-specific key material are checked,
-  checksums are verified, User ID counts/sizes and control characters are
-  limited, and key size is capped at 1 MiB.
+  rejected, packet framing and algorithm-specific key material (classical and
+  post-quantum, including exact PQC material lengths) are checked, checksums are
+  verified, User ID counts/sizes and control characters are limited, and key
+  size is capped at 1 MiB.
 - Domain control is proven through a random DNS TXT challenge before keys can
   be published. Verification and key operations are recorded in an audit log
   without raw local-parts.
