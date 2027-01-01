@@ -254,8 +254,9 @@ jq -n --arg key "$KEY" '{localparts:["alice"], key:$key}' | \
 The response contains key metadata and active entries. Publishing a different
 key for the same local-part rotates the mapping; the previous entry is marked
 inactive. Key blocks are validated structurally, including
-algorithm-specific public key material, and limited to 20 User IDs of at most
-1024 bytes each with no control characters, 10,000 packets, 4,096 partial-body
+classical and post-quantum algorithm-specific public key material (RFC 9980
+code points 30-36 and draft-ietf-openpgp-nist-bp-comp code points 37-44),
+and limited to 20 User IDs of at most 1024 bytes each with no control characters, 10,000 packets, 4,096 partial-body
 chunks, and 1 MiB total size. A fingerprint already used by another domain
 cannot be given different key bytes (`409 key_conflict`); same-domain updates
 that change bytes (such as adding a revocation signature) are allowed. Revoke

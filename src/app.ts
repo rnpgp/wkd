@@ -5,6 +5,7 @@ import type { DnsTxtLookup } from "./dns";
 import { makeDnsLookup, txtContainsChallenge } from "./dns";
 import { notifyKeyChange } from "./email";
 import { OpenPgpError, parsePublicKey } from "./kernel/openpgp";
+import { algorithmName, algorithmSource } from "./kernel/algorithms";
 import type { KeyMetadata } from "./store/store";
 import {
   asciiLower,
@@ -322,6 +323,8 @@ function keyMetadataView(key: KeyMetadata): Record<string, unknown> {
     key_id: key.key_id,
     version: key.version,
     algorithm: key.algorithm,
+    algorithm_name: algorithmName(key.algorithm),
+    algorithm_source: algorithmSource(key.algorithm),
     creation_time: key.creation_time,
     creation_date: creationDate,
     uids: key.uids,

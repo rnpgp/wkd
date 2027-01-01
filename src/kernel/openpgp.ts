@@ -1,6 +1,7 @@
 import { sha1, toHex } from "./sha1";
 import { sha256 } from "./sha256";
 import { asciiLower } from "./wkd";
+import { algorithmName, algorithmPublicKeyMaterialLength } from "./algorithms";
 
 export const MAX_KEY_BYTES = 1024 * 1024;
 export const MAX_UIDS = 20;
@@ -469,10 +470,20 @@ function validateAlgorithmPayload(algorithm: number, payload: Uint8Array): void 
         malformed("Ed448 public key material must be 57 bytes.");
       }
       return;
-    default:
+    default: {
+      const expectedLength = algorithmPublicKeyMaterialLength(algorithm);
+      if (expectedLength !== null) {
+        if (payload.length !== expectedLength) {
+          malformed(
+            `${algorithmName(algorithm)} public key material must be ${expectedLength} bytes.`,
+          );
+        }
+        return;
+      }
       if (payload.length === 0) {
         malformed("Public key packet has no key material.");
       }
+    }
   }
 }
 
