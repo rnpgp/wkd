@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify and publish release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate tag against package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Release tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
+            exit 1
+          fi
+          if ! node -e 'const re = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/; if (!re.test(process.argv[1])) process.exit(1)' "$tag"; then
+            echo "::error::Release tag ${GITHUB_REF_NAME} is not a Semantic Version tag (vMAJOR.MINOR.PATCH)"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build Worker bundle (Wrangler dry run)
+        run: npm run build
+        env:
+          CI: true
+
+      - name: Generate CycloneDX SBOM
+        run: |
+          npm sbom --sbom-format cyclonedx > "rnp-wkd-${GITHUB_REF_NAME}-sbom.cdx.json"
+
+      - name: Package source and Worker bundle
+        run: |
+          git archive --format=tar.gz \
+            --prefix="rnp-wkd-${GITHUB_REF_NAME}/" \
+            -o "rnp-wkd-${GITHUB_REF_NAME}-source.tar.gz" HEAD
+          tar -czf "rnp-wkd-${GITHUB_REF_NAME}-worker.tar.gz" -C dist .
+          sha256sum \
+            "rnp-wkd-${GITHUB_REF_NAME}-source.tar.gz" \
+            "rnp-wkd-${GITHUB_REF_NAME}-worker.tar.gz" \
+            "rnp-wkd-${GITHUB_REF_NAME}-sbom.cdx.json" \
+            > "rnp-wkd-${GITHUB_REF_NAME}-SHA256SUMS"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
+        with:
+          subject-path: |
+            rnp-wkd-*.tar.gz
+            rnp-wkd-*-sbom.cdx.json
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          python3 - "${GITHUB_REF_NAME#v}" > changelog-notes.md <<'PY'
+          import re
+          import sys
+
+          version = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          match = re.search(
+              r"^## \[%s\].*?$(.*?)(?=^## |\Z)" % re.escape(version),
+              text,
+              re.MULTILINE | re.DOTALL,
+          )
+          if not match:
+              sys.exit("CHANGELOG.md has no section for version " + version)
+          sys.stdout.write(match.group(0).rstrip() + "\n")
+          PY
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            cat <<EOF
+          Release ${GITHUB_REF_NAME} of the RNP WKD service.
+
+          Artifacts attached to this release:
+          - \`rnp-wkd-${GITHUB_REF_NAME}-source.tar.gz\` — tagged source archive.
+          - \`rnp-wkd-${GITHUB_REF_NAME}-worker.tar.gz\` — Wrangler dry-run Worker bundle.
+          - \`rnp-wkd-${GITHUB_REF_NAME}-sbom.cdx.json\` — CycloneDX SBOM.
+          - \`rnp-wkd-${GITHUB_REF_NAME}-SHA256SUMS\` — SHA-256 checksums.
+
+          The artifacts carry a GitHub build-provenance attestation; verify with
+          \`gh attestation verify <artifact> --repo ${GITHUB_REPOSITORY}\`.
+          See [docs/release.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/release.md) for the versioning,
+          migration and rollback policy.
+
+          EOF
+            cat changelog-notes.md
+          } > release-notes.md
+          gh release create "${GITHUB_REF_NAME}" \
+            "rnp-wkd-${GITHUB_REF_NAME}-source.tar.gz" \
+            "rnp-wkd-${GITHUB_REF_NAME}-worker.tar.gz" \
+            "rnp-wkd-${GITHUB_REF_NAME}-sbom.cdx.json" \
+            "rnp-wkd-${GITHUB_REF_NAME}-SHA256SUMS" \
+            --title "RNP WKD service ${GITHUB_REF_NAME}" \
+            --notes-file release-notes.md \
+            --verify-tag

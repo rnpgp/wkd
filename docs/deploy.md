@@ -3,7 +3,7 @@
 This guide covers deploying the WKD service to your own Cloudflare account,
 configuring DNS for the advanced and direct methods, hosting customer domains
 with Cloudflare for SaaS, verifying domains, publishing keys, and operating
-backups.
+backups. Release versioning, artifacts, verification and promotion/rollback policy are documented in [release.md](release.md).
 
 ## Prerequisites
 

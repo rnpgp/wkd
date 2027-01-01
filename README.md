@@ -98,6 +98,8 @@ npm run build
 
 ## Quickstart deployment
 
+Releases, tags, artifacts, verification and rollback policy are documented in [docs/release.md](docs/release.md), with release notes in [CHANGELOG.md](CHANGELOG.md).
+
 The full guide is in [docs/deploy.md](docs/deploy.md). The short version:
 
 1. Copy the example configuration and create a D1 database:
